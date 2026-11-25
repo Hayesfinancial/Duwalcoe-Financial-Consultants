@@ -601,6 +601,7 @@ function syncNow(quiet) {
     // Clients — load from server then re-apply any locally pending client saves
     DB.clients = (loaded.clients||[]).map(function(c){ return c; });
     spExCheck(loaded.clients);   // is the 20 Oct 2026 database update in? (clients.Spouse* details)
+    ewCheck(loaded.clients);     // and the 25 Nov 2026 one? (clients.EmailWork / SpouseEmailWork)
     try{
       var _ldb2=JSON.parse(localStorage.getItem('du_db')||'{}');
       (_ldb2.clients||[]).forEach(function(lc){
@@ -803,6 +804,8 @@ function post(data, cb){
     }
     // clients.Spouse* details (20 Oct 2026): leave them out until the database columns exist.
     if(table==='clients') sendRow = spExStrip(sendRow);
+    // clients.EmailWork / SpouseEmailWork (25 Nov 2026): the same, until Clients_Email_Work.sql has run.
+    if(table==='clients') sendRow = ewStrip(sendRow);
     sbFetch('POST', '/rest/v1/'+table, [sendRow], function(res, err){
       // Save-failure protection for locally-cached tables: on failure flag the local
       // record so syncNow keeps it; on success clear the flag. Prevents a failed save
@@ -1647,6 +1650,7 @@ function applyClientSearchAge(arr){
               (c.CallingName||'').toLowerCase().indexOf(q)>=0 ||
               String(c.IDNumber||'').indexOf(q)>=0 ||
               (c.Email||'').toLowerCase().indexOf(q)>=0 ||
+              String(c.EmailWork||'').toLowerCase().indexOf(q)>=0 ||
               String(c.Cell||'').indexOf(q)>=0)) return false;
     if(holdsTest && !holdsTest(c)) return false;
     return clientMatchesAge(c);
@@ -3072,6 +3076,20 @@ function spExCheck(rows){
   });
 }
 function spExStrip(row){ if(window._spExReady===true || !row) return row; var r = null; SPOUSE_EXTRA.forEach(function(k){ if(row[k]!==undefined){ if(!r) r = Object.assign({}, row); delete r[k]; } }); return r || row; }
+// ── Work email (25 Nov 2026) ────────────────────────────────────────────────
+// A second email for the client and for the spouse (clients.EmailWork, clients.SpouseEmailWork).
+// Email stays the main one that everything else uses. Needs Clients_Email_Work.sql; until it has
+// run the boxes are hidden and the columns are never sent, so client saves keep working.
+var EMAIL_WORK = ['EmailWork','SpouseEmailWork'];
+window._ewReady = (window._ewReady === undefined) ? null : window._ewReady;
+function ewCheck(rows){
+  if(rows && rows.length){ window._ewReady = ('EmailWork' in rows[0]); return; }
+  sbFetch('GET','/rest/v1/clients?select=ID,EmailWork&limit=1', null, function(res, err){
+    if(err && /EmailWork|column/i.test(String(err))) window._ewReady = false;
+    else if(!err) window._ewReady = true;
+  });
+}
+function ewStrip(row){ if(window._ewReady===true || !row) return row; var r = null; EMAIL_WORK.forEach(function(k){ if(row[k]!==undefined){ if(!r) r = Object.assign({}, row); delete r[k]; } }); return r || row; }
 // The spouse's gender: as captured, or worked out from a valid SA ID
 function spouseGenderOf(c){ if(clean(c.SpouseGender)) return c.SpouseGender; var d = String(c.SpouseIDNumber||'').replace(/\D/g,''); return (d.length===13 && saIdValid(d)) ? ((+d.charAt(6) >= 5) ? 'Male' : 'Female') : ''; }
 function famDepCheck(rows){
@@ -3260,7 +3278,7 @@ function saveFamMember(){
       var _stillSpouse = !!partnerLinkFor(FAM_CLIENT);
       if(!_stillSpouse && clean(_principal.SpouseName)){
         _principal.SpouseName=''; _principal.SpouseIDNumber=''; _principal.SpouseDOB='';
-        _principal.SpouseCell=''; _principal.SpouseEmail='';
+        _principal.SpouseCell=''; _principal.SpouseEmail=''; if(_principal.SpouseEmailWork!==undefined) _principal.SpouseEmailWork='';
         _principal._pendingSave = true;
         post({action:'saveClient', client:_principal});
       }
@@ -3320,7 +3338,7 @@ function removeFamMember(linkId){
     var stillHasSpouse = !!partnerLinkFor(link.PrincipalID);
     if(!stillHasSpouse){
       principal.SpouseName=''; principal.SpouseIDNumber=''; principal.SpouseDOB='';
-      principal.SpouseCell=''; principal.SpouseEmail='';
+      principal.SpouseCell=''; principal.SpouseEmail=''; if(principal.SpouseEmailWork!==undefined) principal.SpouseEmailWork='';
       post({action:'saveClient', client:principal}, function(res){
         if(!(res && res.ok)) toast('⚠️ Could not clear spouse details on the client record — the spouse may reappear after a sync. Try again or press Sync.','err');
       });
@@ -3408,6 +3426,7 @@ function upgradeToClient(linkId, opts){
     Gender: _gender || ((isPartner && principal2) ? (principal2.SpouseGender||'') : ''),
     TelHome: (isPartner && principal2) ? (principal2.SpouseTelHome||'') : '',
     TelWork: (isPartner && principal2) ? (principal2.SpouseTelWork||'') : '',
+    EmailWork: (isPartner && principal2) ? (principal2.SpouseEmailWork||'') : '',   // 25 Nov 2026
     // 20 Oct 2026: what was captured about the spouse on the principal's record comes with her
     Title: (isPartner && principal2) ? (principal2.SpouseTitle||'') : '',
     CallingName: (isPartner && principal2) ? (principal2.SpouseCallingName||'') : '',
@@ -3567,6 +3586,8 @@ function applySpouseFieldsFrom(target, source){
   // 20 Oct 2026: her title, calling name, gender, smoker status, phones, employer, education and
   // qualification too, once the database columns exist
   if(window._spExReady===true) SPOUSE_EXTRA.forEach(function(k){ next[k] = source[SPOUSE_EXTRA_FROM[k]] || ''; });
+  // 25 Nov 2026: her work email too, once that column exists
+  if(window._ewReady===true) next.SpouseEmailWork = source.EmailWork || '';
   // Only assert "spouse works" when there's evidence (income or occupation);
   // otherwise leave whatever answer is already on the record.
   if(clean(source.Income) || clean(source.Occupation)) next.SpouseWorks = 'Yes';
@@ -3937,6 +3958,7 @@ function renderOverview(c,pols,roas,ctasks){
     dr('ID Number', clean(c.IDNumber)||'—')+
     dr('Cell', clean(c.Cell)||'—')+
     dr('Email', clean(c.Email)||'—')+
+    (window._ewReady===true ? dr('Work Email', clean(c.EmailWork)||'—') : '')+
     dr('Tel Home', clean(c.TelHome)||'—')+
     dr('Tel Work', clean(c.TelWork)||'—')+
     dr('Income /pm', rnd(c.Income))+
@@ -12044,6 +12066,7 @@ function openClientModal(id, isLead){
     fdp('fd','Date of Birth',c.DOB||'')+
     fld('fc','Cell *',c.Cell)+
     fld('fe','Email',c.Email)+
+    (window._ewReady===true ? fld('few','Work Email',c.EmailWork||'') : '')+   // 25 Nov 2026 (Clients_Email_Work.sql)
     fld('ftx','Tax Number',c.TaxNo)+
     '</div>'+
     '<div class="g2" style="margin-top:10px">'+
@@ -12123,6 +12146,7 @@ function openClientModal(id, isLead){
     fdp('fspdob','Spouse Date of Birth',c.SpouseDOB||'')+
     fld('fspcell','Spouse Cell',c.SpouseCell||'')+
     fld('fspemail','Spouse Email',c.SpouseEmail||'')+
+    (window._ewReady===true ? fld('fspemailw','Spouse Work Email',c.SpouseEmailWork||'') : '')+   // 25 Nov 2026
     '<div class="fld"><label>Spouse Working?</label><div style="display:flex;gap:16px;margin-top:6px">'+
     '<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0;cursor:pointer"><input type="radio" name="fspworks" value="Yes" '+(c.SpouseWorks==='Yes'?'checked':'')+'>Yes</label>'+
     '<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0;cursor:pointer"><input type="radio" name="fspworks" value="No" '+(c.SpouseWorks==='No'?'checked':'')+'>No</label>'+
@@ -15390,6 +15414,12 @@ function saveClient(openFNA){
     c.SpouseEducation=g('fspedu'); c.SpouseQualification=g('fspqual'); c.SpouseTelHome=g('fsptelh'); c.SpouseTelWork=g('fsptelw');
     if(!c.SpouseGender) c.SpouseGender = spouseGenderOf(c);   // a valid SA ID gives the gender
   } else if(_existing) SPOUSE_EXTRA.forEach(function(k){ if(_existing[k]!==undefined) c[k]=_existing[k]; });
+  // Work email (25 Nov 2026): from the form when its boxes are shown (database update in);
+  // otherwise whatever the record already holds is kept
+  [['few','EmailWork'],['fspemailw','SpouseEmailWork']].forEach(function(f){
+    if(window._ewReady===true && document.getElementById(f[0])) c[f[1]]=g(f[0]);
+    else if(_existing && _existing[f[1]]!==undefined) c[f[1]]=_existing[f[1]];
+  });
   // Duwalcoe ticks. A key is only sent when ticked, or when the record already has the
   // column, so an untick saves '' but a save never names a column the database lacks.
   [['fduwst','ShortTermDuwalcoe'],['fduwhealth','HealthDuwalcoe']].forEach(function(f){
@@ -16677,8 +16707,17 @@ function calcWeightedAvgPremEsc(){
 }
 
 function lumpRowDelete(i){
-  POL_LUMP_ROWS.splice(i,1);
+  var gone=POL_LUMP_ROWS.splice(i,1)[0];
   document.getElementById('lumpRowsWrap').innerHTML=renderLumpRows();
+  benRowDeleted(gone);
+}
+// 25 Nov 2026: deleting a benefit that carried a premium re-adds the Total Premium (and the
+// weighted average increase line), exactly as typing in a Premium box does. A benefit with no
+// premium of its own leaves the total alone, so a premium held only at policy level is never blanked.
+function benRowDeleted(row){
+  if(!row || !(parseFloat(row.prem||0)||0)) return;
+  if(document.getElementById('ppm_display')) riskPremAutoSum();
+  calcWeightedAvgPremEsc();
 }
 function addLumpRow(){
   POL_LUMP_ROWS.push({type:'Life Cover',label:'',cover:'',prem:'',premEsc:'',benEsc:''});
@@ -16975,7 +17014,7 @@ function renderIncomeRows(){
       typeOpts.map(function(o){return '<option'+(r.type===o?' selected':'')+'>'+o+'</option>';}).join('')+
       '</select>'+
       '<input type="text" value="'+(r.label||'')+'" placeholder="Benefit label e.g. Income Protection Plus" onchange="POL_INCOME_ROWS['+i+'].label=this.value" style="flex:2;border:1.5px solid var(--mist);border-radius:6px;padding:6px 8px;font-family:inherit;font-size:12px">'+
-      '<button type="button" onclick="POL_INCOME_ROWS.splice('+i+',1);document.getElementById(\'incomeRowsWrap\').innerHTML=renderIncomeRows()" style="background:var(--rose);color:#fff;border:none;border-radius:6px;padding:5px 9px;cursor:pointer;font-size:11px;font-weight:700">✕</button>'+
+      '<button type="button" onclick="var _g=POL_INCOME_ROWS.splice('+i+',1)[0];document.getElementById(\'incomeRowsWrap\').innerHTML=renderIncomeRows();benRowDeleted(_g)" style="background:var(--rose);color:#fff;border:none;border-radius:6px;padding:5px 9px;cursor:pointer;font-size:11px;font-weight:700">✕</button>'+
       '</div>'+
       '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:6px">'+
       '<div><div style="font-size:10px;color:#889;margin-bottom:3px">Monthly Benefit</div><input type="text" value="'+(r.amount||'')+'" placeholder="R" onchange="POL_INCOME_ROWS['+i+'].amount=this.value" style="width:100%;box-sizing:border-box;border:1.5px solid var(--mist);border-radius:6px;padding:6px 8px;font-family:inherit;font-size:12px"></div>'+
@@ -19274,13 +19313,13 @@ var PC_MODE=null;     // 'create' | 'update'
 var PC_FIELDS=[
   ['Name','Full name'],['CallingName','Calling name'],['Title','Title'],['MaidenName','Maiden name'],
   ['IDNumber','ID number'],['DOB','Date of birth'],['Gender','Gender'],['Smoker','Smoker'],
-  ['Cell','Cell'],['Email','Email'],['TelHome','Tel (home)'],['TelWork','Tel (work)'],
+  ['Cell','Cell'],['Email','Email'],['EmailWork','Work email'],['TelHome','Tel (home)'],['TelWork','Tel (work)'],
   ['Occupation','Occupation'],['Employer','Employer'],['Income','Income (R/month)'],
   ['TaxNo','Tax number'],['Education','Education'],['Qualification','Qualification'],
   ['MaritalStatus','Marital status'],['Cohabiting','Cohabiting / life partner'],['Anniversary','Anniversary'],['Address','Address'],['POBox','PO Box'],
   ['HasWill','Has will'],['WillDate','Will date'],['WillAttorney','Will attorney'],['WillThroughMe','Will through me'],['WillNotes','Will notes'],
   ['SpouseName','Spouse name'],['SpouseIDNumber','Spouse ID'],['SpouseDOB','Spouse DOB'],
-  ['SpouseCell','Spouse cell'],['SpouseEmail','Spouse email'],['SpouseWorks','Spouse works'],['SpouseOccupation','Spouse occupation'],['SpouseIncome','Spouse income (R/month)'],
+  ['SpouseCell','Spouse cell'],['SpouseEmail','Spouse email'],['SpouseEmailWork','Spouse work email'],['SpouseWorks','Spouse works'],['SpouseOccupation','Spouse occupation'],['SpouseIncome','Spouse income (R/month)'],
   ['RiskCategory','Risk category'],['Status','Status'],['IsLead','Lead?'],['ClientType','Record type'],['ReviewDate','Review date'],
   ['RegNo','Reg no'],['VatNo','VAT no'],['CompanyTel','Company tel'],['ContactPerson','Contact person'],['ContactCell','Contact cell'],['ContactEmail','Contact email']
 ];
@@ -19733,7 +19772,8 @@ function runPasteClaudeImport(){
 //   FF_B<n>_<k>  company / trust n     FF_W_<key>   will field     FF_M_<key> meta
 // Column keys are read from the workbook's own key row, so columns can move freely.
 var FF_SPEC = {
-  version: '1.8',
+  // 1.9 (25 Nov 2026): Work email row under Email (FF_C_EmailWork / FF_S_SpouseEmailWork)
+  version: '1.9',
   sheets: {
     start: 'Start here', notes: 'Meeting notes', fam: 'Client and family', inc: 'Income and expenses', ast: 'Assets and debts',
     biz: 'Companies and trusts', needs: 'Needs', will: 'Will', sum: 'Summary', lists: 'Lists'
@@ -19784,6 +19824,7 @@ var FF_SPEC = {
     {label: 'Smoker', c: 'Smoker', s: 'SpouseSmoker', t: 'list:yesno'},
     {label: 'Cell', c: 'Cell', s: 'SpouseCell', t: 'id'},
     {label: 'Email', c: 'Email', s: 'SpouseEmail', t: 'text'},
+    {label: 'Work email', c: 'EmailWork', s: 'SpouseEmailWork', t: 'text'},   // 1.9
     {label: 'Home telephone', c: 'TelHome', s: 'SpouseTelHome', t: 'id'},
     {label: 'Work telephone', c: 'TelWork', s: 'SpouseTelWork', t: 'id'},
     {label: 'Physical address', c: 'Address', t: 'area'},
@@ -20606,7 +20647,7 @@ function wbkPlan(wb, cidFrom, fileName){
   // ── Client and spouse ──
   var cur = target || {};
   var next = target ? JSON.parse(JSON.stringify(target)) : {ID:'new_'+Date.now(), Name:'', IsLead:'Yes', ClientType:'Individual', Status:'Active', Adviser:cu(), Notes:'', BankDetails:'[]', Doctors:'[]'};
-  var cch = [], ver = wbkTplVer(M), spExSkipped = [];
+  var cch = [], ver = wbkTplVer(M), spExSkipped = [], ewSkipped = [];
   FF_SPEC.person.forEach(function(p){
     if(p.name) return;                        // first names / surname: joined below
     if(p.grey && ver>=1.2) return;            // gross income: worked out from the Income sheet below
@@ -20616,6 +20657,8 @@ function wbkPlan(wb, cidFrom, fileName){
       if(!M.N[nmn]) return;
       // spouse details (1.7) only once the database columns exist; otherwise say so, and leave them
       if(side[0]==='s' && SPOUSE_EXTRA.indexOf(key)>=0 && window._spExReady!==true){ if(!wbkBlank(M.raw(nmn))) spExSkipped.push(p.label.replace(/\s*\(.*$/,'')); return; }
+      // work email (1.9) only once its database columns exist; otherwise say so, and leave it
+      if(EMAIL_WORK.indexOf(key)>=0 && window._ewReady!==true){ if(!wbkBlank(M.raw(nmn))) ewSkipped.push(side[0]==='s' ? 'the spouse\'s work email' : 'the work email'); return; }
       var label = p.label+(side[0]==='s' && key!=='SpouseWorks' ? ' (spouse)' : '');
       var v = wbkIn(p.t, M.raw(nmn), M.cell(nmn), function(msg){ P.warns.push('Client and family, '+label+': '+msg+'. '+(target ? 'Kept as it is.' : 'Left blank.')); });
       if(v===undefined) return;
@@ -20662,6 +20705,7 @@ function wbkPlan(wb, cidFrom, fileName){
   if(saIdValid(next.IDNumber)){ next.DOB = dobFromID(String(next.IDNumber).replace(/\D/g,'')); if(!clean(next.Gender)) next.Gender = (+String(next.IDNumber).replace(/\D/g,'').charAt(6) >= 5) ? 'Male' : 'Female'; }
   if(saIdValid(next.SpouseIDNumber)){ next.SpouseDOB = dobFromID(String(next.SpouseIDNumber).replace(/\D/g,'')); if(window._spExReady===true && !clean(next.SpouseGender)) next.SpouseGender = spouseGenderOf(next); }
   if(spExSkipped.length) P.warns.push('Client and family: the spouse\'s '+spExSkipped.join(', ').toLowerCase()+' cannot be saved yet. Run Clients_Spouse_Details.sql in Supabase first, then import this workbook again.');
+  if(ewSkipped.length) P.warns.push('Client and family: '+ewSkipped.join(' and ')+' cannot be saved yet. Run Clients_Email_Work.sql in Supabase first, then import this workbook again.');
   // Calling name: the name the client goes by, never the surname (13 Oct 2026, Megan Wilmot)
   var cnRaw = clean(next.CallingName) ? String(next.CallingName).trim() : '';
   if(cnRaw && !wbkSameName(cnRaw, cur.CallingName)){
@@ -22412,6 +22456,7 @@ function openFactFind(){
     +fld('ffdob','Date of birth','','date')
     +fld('ffcell','Cell','')
     +fld('ffemail','Email','')
+    +(window._ewReady===true ? fld('ffemailw','Work email','') : '')
     +fld('ffocc','Occupation','')
     +fld('ffemp','Employer','')
     +fld('ffincome','Gross income /pm (R)','')
@@ -22438,6 +22483,7 @@ function openFactFind(){
     +fld('ffspdob','Spouse date of birth','','date')
     +fld('ffspcell','Spouse cell','')
     +fld('ffspemail','Spouse email','')
+    +(window._ewReady===true ? fld('ffspemailw','Spouse work email','') : '')
     +fld('ffspocc','Spouse occupation','')
     +fld('ffspincome','Spouse gross income /pm (R)','')
     +'</div>';
@@ -22524,13 +22570,13 @@ function ffCollectPayload(){
     IsLead: v('ffIsLead')||'Yes',
     Name: v('ffname'), CallingName: v('ffcalling'), Title: v('fftitle'),
     IDNumber: v('ffid'), DOB: v('ffdob'), Gender: getRadio('ffgen'), Smoker: getRadio('ffsm'),
-    Cell: v('ffcell'), Email: v('ffemail'), TelHome: v('fftelh'), TelWork: v('fftelw'),
+    Cell: v('ffcell'), Email: v('ffemail'), EmailWork: v('ffemailw'), TelHome: v('fftelh'), TelWork: v('fftelw'),
     Occupation: v('ffocc'), Employer: v('ffemp'), Income: v('ffincome'), TaxNo: v('fftax'),
     Education: v('ffedu'), MaritalStatus: v('ffmarital'), Cohabiting: ck('ffcohab')?'Yes':'No',
     Anniversary: v('ffanniv'), ReviewDate: v('ffreview'), Address: v('ffaddr'), POBox: v('ffpobox'),
     RiskCategory: v('ffrisk'),
     SpouseName: v('ffspname'), SpouseIDNumber: v('ffspid'), SpouseDOB: v('ffspdob'),
-    SpouseCell: v('ffspcell'), SpouseEmail: v('ffspemail'), SpouseWorks: getRadio('ffspworks'),
+    SpouseCell: v('ffspcell'), SpouseEmail: v('ffspemail'), SpouseEmailWork: v('ffspemailw'), SpouseWorks: getRadio('ffspworks'),
     SpouseOccupation: v('ffspocc'), SpouseIncome: v('ffspincome'),
     HasWill: getRadio('ffhaswill'), WillThroughMe: getRadio('ffwillthrough'),
     WillDate: v('ffwilldate'), WillAttorney: v('ffwillatt'), WillNotes: v('ffwillnotes')
@@ -22618,6 +22664,7 @@ function printFactFind(filled){
   doc+=two('Full name', cl.Name, 'Calling name', cl.CallingName);
   doc+=two('ID number', cl.IDNumber, 'Date of birth', cl.DOB);
   doc+=two('Cell', cl.Cell, 'Email', cl.Email);
+  doc+=line('Work email', cl.EmailWork);
   doc+=two('Occupation', cl.Occupation, 'Employer', cl.Employer);
   doc+=two('Gross income /pm (R)', cl.Income, 'Tax number', cl.TaxNo);
   doc+=two('Marital status', cl.MaritalStatus, annLabel(cl.MaritalStatus), cl.Anniversary);
@@ -22626,6 +22673,7 @@ function printFactFind(filled){
   doc+=sh('2. Spouse / partner');
   doc+=two('Full name', cl.SpouseName, 'ID number', cl.SpouseIDNumber);
   doc+=two('Cell', cl.SpouseCell, 'Email', cl.SpouseEmail);
+  doc+=line('Work email', cl.SpouseEmailWork);
   doc+=two('Occupation', cl.SpouseOccupation, 'Gross income /pm (R)', cl.SpouseIncome);
 
   doc+=sh('3. Children / dependants');
