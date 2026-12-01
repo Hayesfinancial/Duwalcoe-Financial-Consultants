@@ -634,6 +634,7 @@ function syncNow(quiet) {
     DB.tasks  = loaded.tasks||[];
     taskLinkCheck(loaded.tasks);   // is the 6 Oct 2026 database update in? (WorkEventID / NewForAssignee)
     potCheck(loaded.tasks);        // is the 22 Nov 2026 database update in? (PotentialComm)
+    potSubCheck(loaded.tasks);     // is the 1 Dec 2026 database update in? (PotentialSubmitted)
     // Re-apply any locally pending task saves (mirror clients/policies above) so a
     // task created or edited while the server was unreachable is never wiped by a sync.
     try{
@@ -798,6 +799,10 @@ function post(data, cb){
     if(table==='tasks' && sendRow && sendRow.PotentialComm!==undefined && window._potReady!==true){
       sendRow = Object.assign({}, sendRow); delete sendRow.PotentialComm;
     }
+    // tasks.PotentialSubmitted (1 Dec 2026): the same, until its column is known to exist.
+    if(table==='tasks' && sendRow && sendRow.PotentialSubmitted!==undefined && window._potSubReady!==true){
+      sendRow = Object.assign({}, sendRow); delete sendRow.PotentialSubmitted;
+    }
     // familylinks.Dependent (12 Oct 2026): leave it out until the database column exists.
     if(table==='familylinks' && sendRow && sendRow.Dependent!==undefined && window._famDepReady!==true){
       sendRow = Object.assign({}, sendRow); delete sendRow.Dependent;
@@ -913,6 +918,7 @@ function post(data, cb){
     var tf = Object.assign({}, data.fields||{});
     if(window._taskLinkReady===false){ delete tf.WorkEventID; delete tf.NewForAssignee; }
     if(window._potReady!==true) delete tf.PotentialComm;   // 22 Nov 2026, until the column exists
+    if(window._potSubReady!==true) delete tf.PotentialSubmitted;   // 1 Dec 2026, until the column exists
     if(!Object.keys(tf).length){ if(cb) cb({ok:1}); }
     else patch('tasks', data.id, tf, cb);
   }
@@ -10495,6 +10501,21 @@ function potCheck(rows){
     else if(!err) window._potReady = true;
   });
 }
+// 📤 Submitted (1 Dec 2026): tasks.PotentialSubmitted is the date Clinton ticked 📤 Submitted on a
+// task with a potential commission. The deal still counts until its task is completed (Clinton
+// chose A: a submitted deal drops off with its task, like any other). Clinton's own tick, kept
+// apart from the Register's submitted date on the work event.
+window._potSubReady = (window._potSubReady === undefined) ? null : window._potSubReady;   // null = not known yet
+function potSubCheck(rows){
+  if(rows && rows.length){ window._potSubReady = ('PotentialSubmitted' in rows[0]); return; }
+  sbFetch('GET','/rest/v1/tasks?select=ID,PotentialSubmitted&limit=1', null, function(res, err){
+    if(err && /PotentialSubmitted|column/i.test(String(err))) window._potSubReady = false;
+    else if(!err) window._potSubReady = true;
+  });
+}
+function potSubOn(){ return window._potReady === true && window._potSubReady === true; }   // the tick can be shown and saved
+function potSubDate(t){ var d = clean(t && t.PotentialSubmitted) ? String(t.PotentialSubmitted).slice(0,10) : ''; return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : ''; }
+function potIsSub(t){ return potFull(t) !== null && potSubDate(t) !== ''; }
 function potIsMe(){ return cu() === 'Clinton'; }
 function potFull(t){ var n = regNum(t && t.PotentialComm); return (n === null || n === 0) ? null : n; }
 function potNetOf(n){ return Math.round(n * REG_NET_PCT) / 100; }
@@ -10523,14 +10544,17 @@ function potBadge(){
 function potTag(t){
   if(!potIsMe()) return '';
   var f = potFull(t); if(f === null) return '';
+  if(potIsSub(t)) return '<span title="Submitted '+regDate(potSubDate(t))+'. Potential commission: '+regMoney(f)+' full excl VAT, '+regMoney(potNetOf(f))+' after 15%" '+
+    'style="background:#e8f0fb;color:#2563ab;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700">📤 '+regMoney(f)+'</span>';
   return '<span title="Potential commission: '+regMoney(f)+' full excl VAT, '+regMoney(potNetOf(f))+' after 15%" '+
     'style="background:#fde8e8;color:#b42318;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700">💰 '+regMoney(f)+'</span>';
 }
 function potHintText(n){ return n === null ? 'Full commission excl VAT, e.g. 45000' : '= '+regMoney(potNetOf(n))+' after 15%'; }
 // The tick and amount box, on New Task and on an open task (Clinton only).
-function potFieldHtml(val){
+function potFieldHtml(val, sub){
   if(!potIsMe()) return '';
   var n = regNum(val); var on = n !== null && n !== 0;
+  var sd = on ? potSubDate({PotentialSubmitted: sub}) : '';
   return '<div style="margin:2px 0 10px;padding:8px 10px;background:#fdf6f6;border:1px solid #f1c9c9;border-radius:7px">'+
     '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:var(--navy);text-transform:none;letter-spacing:0">'+
     '<input type="checkbox" id="tpotOn" onchange="potToggle()"'+(on ? ' checked' : '')+' style="width:16px;height:16px;accent-color:#b42318"> 💰 Potential commission</label>'+
@@ -10540,6 +10564,9 @@ function potFieldHtml(val){
         '<span id="tpotHint" style="font-size:12px;color:#556;font-weight:600">'+potHintText(on ? n : null)+'</span>'+
       '</div>'+
       '<div style="font-size:11px;color:#889;margin-top:4px">Full commission excl VAT; the 15% comes off. A minus is allowed (e.g. a clawback). Counts in 💰 Potential until this task is completed.</div>'+
+      (potSubOn() ? '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:8px;font-size:13px;font-weight:600;color:#2563ab;text-transform:none;letter-spacing:0">'+
+        '<input type="checkbox" id="tpotSub" data-date="'+sd+'"'+(sd ? ' checked' : '')+' style="width:16px;height:16px;accent-color:#2563ab"> 📤 Submitted'+
+        '<span style="font-weight:400;color:#556;font-size:12px">'+(sd ? ' on '+regDate(sd) : ' (tick once the application is in)')+'</span></label>' : '')+
     '</div>'+
   '</div>';
 }
@@ -10558,70 +10585,96 @@ function potHint(){
 // What the box says: {val: number or null} or {error}.
 function potRead(){
   var on = document.getElementById('tpotOn');
-  if(!on || !on.checked) return {val: null};
+  var sb = document.getElementById('tpotSub');
+  if(!on || !on.checked) return {val: null, sub: sb ? null : undefined};
   var n = regNum((document.getElementById('tpot') || {}).value);
   if(n === null || n === 0) return {error: 'Type the potential commission, or untick 💰 Potential commission'};
-  return {val: Math.round(n * 100) / 100};
+  var sub = sb ? (sb.checked ? (sb.getAttribute('data-date') || localDateStr()) : null) : undefined;
+  return {val: Math.round(n * 100) / 100, sub: sub};
 }
 function potLogText(v){
   return v === null ? ' [Potential commission removed]'
     : ' [Potential commission set to '+regMoney(v)+' full excl VAT, '+regMoney(potNetOf(v))+' after 15%]';
 }
+function potSubLogText(d){ return d ? ' [Marked submitted '+regDate(d)+']' : ' [Submitted tick removed]'; }
 // Open task: apply a changed amount. Returns the log text ('' when unchanged), or null when
 // the box is invalid (the message is shown and nothing is changed).
 function potApplyFromModal(t){
   if(!document.getElementById('tpotOn')) return '';
   var pr = potRead();
   if(pr.error){ toast(pr.error,'err'); return null; }
-  if(potFull(t) === pr.val) return '';
+  var valCh = potFull(t) !== pr.val;
+  var newSub = pr.val === null ? null : (pr.sub === undefined ? undefined : pr.sub);
+  var subCh = potSubOn() && newSub !== undefined && (potSubDate(t) || null) !== newSub;   // 📤 (1 Dec 2026)
+  if(!valCh && !subCh) return '';
   if(window._potReady !== true){ alert(POT_SQL_MSG); return ''; }
-  t.PotentialComm = pr.val;
-  post({action:'patchTask', id:t.ID, fields:{PotentialComm: pr.val}}, function(r){
+  var fields = {}, txt = '';
+  if(valCh){ t.PotentialComm = pr.val; fields.PotentialComm = pr.val; txt += potLogText(pr.val); }
+  if(subCh){
+    t.PotentialSubmitted = newSub; fields.PotentialSubmitted = newSub;
+    if(pr.val !== null) txt += potSubLogText(newSub);   // a removed amount says so already
+  }
+  post({action:'patchTask', id:t.ID, fields:fields}, function(r){
     if(!(r && r.ok)) toast('⚠️ The potential commission could not be saved. It is kept on this computer and will retry on the next sync.','err');
   });
-  return potLogText(pr.val);
+  return txt;
 }
 
 function renderPotentialPage(){
   var head = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:10px;flex-wrap:wrap">'+
     '<h1 style="font-family:\'DM Serif Display\',serif;font-size:22px;color:var(--navy)">💰 Potential</h1></div>';
   if(!potIsMe()) return head+'<div class="card"><div class="empty" style="padding:20px">This page is Clinton\'s. Choose Clinton at the top right to see it.</div></div>';
-  var rows = potRows().slice().sort(function(a, b){ return potNet(b) - potNet(a); });
-  var T = potTotals(rows), today = localDateStr();
+  function byNet(a, b){ return potNet(b) - potNet(a); }
+  var rows = potRows().slice().sort(byNet);
+  // 📤 Submitted (1 Dec 2026): the open deals split in two. Still potential + Submitted = Total lined up.
+  var subRows = rows.filter(potIsSub), potOnly = rows.filter(function(t){ return !potIsSub(t); });
+  var T = potTotals(rows), S = potTotals(subRows), P = potTotals(potOnly), today = localDateStr();
   var html = head;
   if(window._potReady === false) html += '<div style="margin-bottom:10px;padding:8px 12px;background:#fdf2e6;border-left:3px solid #b95900;border-radius:4px;font-size:12px;color:#8a4a00">The database update for this page (Tasks_PotentialComm.sql) has not been run yet, so amounts cannot be saved.</div>';
-  function tile(label, value, sub, red){
+  else if(window._potSubReady === false) html += '<div style="margin-bottom:10px;padding:8px 12px;background:#fdf2e6;border-left:3px solid #b95900;border-radius:4px;font-size:12px;color:#8a4a00">The database update for 📤 Submitted (Tasks_PotentialSubmitted.sql) has not been run yet, so the Submitted tick is not on tasks.</div>';
+  function tile(label, tot, sub, clr){
     return '<div style="flex:1;min-width:190px;background:#fff;border:1px solid var(--smoke);border-radius:10px;padding:12px 14px">'+
       '<div style="font-size:11px;color:#6b6b73;text-transform:uppercase;letter-spacing:.5px">'+label+'</div>'+
-      '<div style="font-family:\'DM Serif Display\',serif;font-size:24px;color:'+(red ? '#b42318' : 'var(--navy)')+';margin:2px 0">'+value+'</div>'+
-      '<div style="font-size:12px;color:#52514e">'+sub+'</div></div>';
+      '<div style="font-family:\'DM Serif Display\',serif;font-size:24px;color:'+clr+';margin:2px 0">'+regMoney(tot.net)+'</div>'+
+      '<div style="font-size:12px;color:#52514e">after 15%, excl VAT · '+regMoney(tot.full)+' full<br>'+tot.n+' deal'+(tot.n === 1 ? '' : 's')+sub+'</div></div>';
   }
   html += '<div class="card" style="padding:0">'+
     '<div style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 14px">'+
-      tile('Potential after 15%', regMoney(T.net), 'what HFS keeps, excl VAT', true)+
-      tile('Full commission', regMoney(T.full), 'excl VAT, as typed on the tasks')+
-      tile('Deals', String(T.n), 'open task'+(T.n === 1 ? '' : 's')+' with a potential commission')+
+      tile('Total lined up', T, ', potential and submitted', '#b42318')+
+      tile('📤 Submitted', S, ' already in', '#2563ab')+
+      tile('Still potential', P, ' still to submit', 'var(--navy)')+
     '</div>'+
-    '<div style="padding:0 14px 10px;font-size:12px;color:#667">A deal counts here until its task is completed. Actual commission on submitted cases is in the 📊 Register.</div>';
+    '<div style="padding:0 14px 10px;font-size:12px;color:#667">A deal counts here until its task is completed. Tick 📤 Submitted on the task once the application is in. Actual commission on submitted cases is in the 📊 Register.</div>';
   if(!rows.length) return html+'<div class="empty" style="padding:18px">No open tasks with a potential commission. Tick 💰 Potential commission on a task to add one.</div></div>';
   var th = 'font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:#889;padding:7px 8px;border-top:1px solid var(--smoke);border-bottom:1px solid var(--smoke);white-space:nowrap;';
   html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr>'+
-    ['Due','Client','Task','With','Full comm','After 15%'].map(function(h, i){ return '<th style="'+th+'text-align:'+(i >= 4 ? 'right' : 'left')+'">'+h+'</th>'; }).join('')+
+    ['Due','Client','Task','With','Submitted','Full comm','After 15%'].map(function(h, i){ return '<th style="'+th+'text-align:'+(i >= 5 ? 'right' : 'left')+'">'+h+'</th>'; }).join('')+
     '</tr></thead><tbody>';
-  rows.forEach(function(t){
+  function td(x){ return 'style="padding:7px 8px;border-bottom:1px solid var(--smoke);vertical-align:top;'+(x || '')+'"'; }
+  function rowHtml(t){
     var due = clean(t.DueDate) ? String(t.DueDate).slice(0,10) : '';
     var late = due && due < today;
     var f = potFull(t), nt = potNet(t), neg = f < 0 ? ';color:#b42318' : '';
-    function td(x){ return 'style="padding:7px 8px;border-bottom:1px solid var(--smoke);vertical-align:top;'+(x || '')+'"'; }
-    html += '<tr class="ri" style="cursor:pointer;display:table-row" data-act="open-task-log" data-id="'+escHtml(String(t.ID))+'">'+
+    var sd = potSubDate(t);
+    return '<tr class="ri" style="cursor:pointer;display:table-row" data-act="open-task-log" data-id="'+escHtml(String(t.ID))+'">'+
       '<td '+td('white-space:nowrap'+(late ? ';color:#b42318;font-weight:700' : ''))+'>'+(due ? regDate(due)+(late ? ' · overdue' : '') : '')+'</td>'+
       '<td '+td()+'><b>'+escHtml(t.ClientName || '')+'</b></td>'+
       '<td '+td()+'>'+escHtml(t.Title || '')+'</td>'+
       '<td '+td('white-space:nowrap')+'>'+escHtml(userLabel(t.Assignee || 'Clinton'))+'</td>'+
+      '<td '+td('white-space:nowrap;color:#2563ab')+'>'+(sd && f !== null ? regDate(sd) : '')+'</td>'+
       '<td '+td('text-align:right;white-space:nowrap'+neg)+'>'+regMoney(f)+'</td>'+
       '<td '+td('text-align:right;white-space:nowrap;font-weight:700'+neg)+'>'+regMoney(nt)+'</td></tr>';
-  });
-  html += '<tr style="font-weight:700"><td colspan="4" style="padding:8px">Total</td>'+
+  }
+  function section(title, clr, list, tot){
+    if(!list.length) return '';
+    var out = '<tr><td colspan="7" style="padding:10px 8px 6px;font-weight:700;font-size:13px;color:'+clr+';border-bottom:1px solid var(--smoke)">'+title+' <span style="font-weight:400;color:#889;font-size:12px">· '+list.length+' deal'+(list.length === 1 ? '' : 's')+'</span></td></tr>';
+    list.forEach(function(t){ out += rowHtml(t); });
+    return out+'<tr style="font-weight:700;background:#fafaf8"><td colspan="5" style="padding:7px 8px;border-bottom:1px solid var(--smoke)">'+title+' subtotal</td>'+
+      '<td style="padding:7px 8px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--smoke)">'+regMoney(tot.full)+'</td>'+
+      '<td style="padding:7px 8px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--smoke);color:'+clr+'">'+regMoney(tot.net)+'</td></tr>';
+  }
+  html += section('Still potential', 'var(--navy)', potOnly, P)+section('📤 Submitted', '#2563ab', subRows, S);
+  html += '<tr style="font-weight:700"><td colspan="5" style="padding:8px">Total lined up</td>'+
     '<td style="padding:8px;text-align:right;white-space:nowrap">'+regMoney(T.full)+'</td>'+
     '<td style="padding:8px;text-align:right;white-space:nowrap;color:#b42318">'+regMoney(T.net)+'</td></tr>';
   return html+'</tbody></table></div></div>';
@@ -24543,7 +24596,7 @@ function openTaskLogModal(taskId){
       '<div style="font-size:11px;color:#889;margin-top:3px">Fixes a task that isn\'t showing on the client card. Saved on “Save &amp; Close”.</div>'+
     '</div>'+
     '</div>'+
-    potFieldHtml(t.PotentialComm)+   // 💰 Potential commission (22 Nov 2026, Clinton only)
+    potFieldHtml(t.PotentialComm, t.PotentialSubmitted)+   // 💰 Potential commission (22 Nov 2026), 📤 Submitted (1 Dec 2026), Clinton only
     '<div class="fld"><label>Add Action / Note</label>'+
     '<textarea id="tlogentry" placeholder="What happened? What was actioned?" style="min-height:120px"></textarea></div>';
   var isDone = isdone(t);
@@ -24593,12 +24646,13 @@ function saveTask(){
   var _pot = document.getElementById('tpotOn') ? potRead() : null;
   if(_pot && _pot.error){ toast(_pot.error,'err'); return; }
   if(_pot && _pot.val !== null && window._potReady !== true){ alert(POT_SQL_MSG); _pot = null; }
-  if(_pot && _pot.val !== null) initNote = (initNote ? initNote+'\n' : '')+potLogText(_pot.val).trim();
+  if(_pot && _pot.val !== null) initNote = (initNote ? initNote+'\n' : '')+(potLogText(_pot.val)+(_pot.sub && potSubOn() ? potSubLogText(_pot.sub) : '')).trim();
   var log = initNote ? JSON.stringify([{date:now, text:initNote, user:cu()}]) : '[]';
   var ccWife = document.getElementById('tccwife') && document.getElementById('tccwife').checked ? 'Yes' : '';
   var task={ID:id,Title:title,Assignee:g('tas'),DueDate:g('tdue'),Priority:g('tpri')||'Normal',
     CCWife:ccWife,ClientName:g('tcl'),Notes:log,Done:false,Timestamp:now,OpenedBy:cu(),OpenedDate:now};
   if(_pot && _pot.val !== null) task.PotentialComm = _pot.val;
+  if(_pot && _pot.val !== null && _pot.sub && potSubOn()) task.PotentialSubmitted = _pot.sub;   // 📤 (1 Dec 2026)
   // 🆕 flag for the person it is given to, until they open it (6 Oct 2026).
   task.NewForAssignee = (task.Assignee && task.Assignee !== cu()) ? 'Yes' : '';
   // "📋 This is a case": create the work event with it and join them (6 Oct 2026).
