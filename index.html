@@ -19065,12 +19065,12 @@ function openPolicyHistory(cid,idx){
   } else {
     html+='<div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#888;margin-bottom:8px">History (newest first)</div>';
     history.slice().reverse().forEach(function(h){
-      var isReplace=h.type==='replaced', isUnreplace=h.type==='unreplaced', isRelabel=h.type==='relabel', isRet=h.kind==='Retired';
-      var color=isReplace?(isRet?'#2e7d5a':'#b45309'):(isUnreplace||isRelabel)?'#64748b':'#0e413a';
+      var isReplace=h.type==='replaced', isUnreplace=h.type==='unreplaced', isRelabel=h.type==='relabel', isRet=h.kind==='Retired', isCaptured=h.type==='captured';
+      var color=isReplace?(isRet?'#2e7d5a':'#b45309'):(isUnreplace||isRelabel)?'#64748b':isCaptured?'#1e40af':'#0e413a';
       html+='<div style="border:1px solid #eee;border-radius:8px;margin-bottom:10px;overflow:hidden">';
       html+='<div style="background:'+color+';color:#fff;padding:7px 14px;display:flex;justify-content:space-between;font-size:12px">';
-      html+='<span style="font-weight:700">'+(isReplace?(isRet?'🏁 Policy Retired':'🔄 Policy Replaced'):isUnreplace?(isRet?'↩ Retirement undone':'↩ Replacement undone'):isRelabel?'✏ '+escHtml(h.note||'Changed'):'📋 Policy Review')+'</span>';
-      html+='<span>'+h.date+' · '+( h.by||'')+'</span></div>';
+      html+='<span style="font-weight:700">'+(isReplace?(isRet?'🏁 Policy Retired':'🔄 Policy Replaced'):isUnreplace?(isRet?'↩ Retirement undone':'↩ Replacement undone'):isRelabel?'✏ '+escHtml(h.note||'Changed'):isCaptured?'🆕 Policy Captured':'📋 Policy Review')+'</span>';
+      html+='<span>'+escHtml(h.date)+' · '+escHtml(h.by||'')+(h.src==='import'?' · from statement import':'')+'</span></div>';
       html+='<div style="display:grid;grid-template-columns:1fr 1fr;padding:10px 14px;gap:6px;font-size:12px">';
       function chg(oldV,newV,lbl){
         if(!newV&&!oldV) return '';
@@ -19103,7 +19103,7 @@ function openPolicyHistory(cid,idx){
       if(h.benEsc||h.oldBenEsc) html+=chgRow(defined(h.oldBenEsc)?h.oldBenEsc:h.benEsc, h.benEsc,'Benefit Escalation');
       if(h.loanAmount) html+='<div><span style="color:#888">Loan/Cover</span><div style="font-weight:600">'+R(h.loanAmount)+'</div></div>';
       html+='</div>';
-      if(h.note) html+='<div style="padding:6px 14px;border-top:1px solid #eee;font-size:12px;color:#555;font-style:italic">'+h.note+'</div>';
+      if(h.note) html+='<div style="padding:6px 14px;border-top:1px solid #eee;font-size:12px;color:#555;font-style:italic">'+escHtml(h.note)+'</div>';
       html+='</div>';
     });
   }
@@ -22792,6 +22792,52 @@ function printFactFind(filled){
 // CRM is record-keeping only; Claude reads Notes text in FNA chats).
 var ASTUTE_ROWS = [];   // parsed holdings (preview working state)
 var ASTUTE_CID  = null; // client being imported into
+// Log the import as a review (7 Dec 2026). The import is the one moment the CRM holds
+// both the card's figures before the refresh and the statement's figures after it, so
+// it writes the review history entry itself: old → new on a refresh, "Captured" on a
+// new policy. Logging a review by hand AFTER an import snapshots the already-imported
+// figures, so old and new always read the same.
+var ASTUTE_LOG = {on:true, note:''};
+function astuteLogDefaultNote(){
+  var d = new Date(), m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+  return m+' '+d.getFullYear()+' review';
+}
+// Adds the import's history entry to finalPol.ReviewHistory. oldPol = the card before
+// the refresh (null for a new policy). A second import of the same policy on the same
+// day (a corrected re-paste) replaces that day's import entry and keeps its "before"
+// figures, so the history never records a mistaken paste as the starting point.
+function astuteAddReviewEntry(finalPol, oldPol, note){
+  var hist = [];
+  try{ hist = JSON.parse(finalPol.ReviewHistory||'[]'); }catch(e){ hist = []; }
+  if(!Array.isArray(hist)) hist = [];
+  var snap = snapshotPolicy(finalPol);
+  snap.src = 'import';
+  snap.note = clean(note) || astuteLogDefaultNote();
+  var oldSnap = oldPol ? snapshotPolicy(oldPol) : null;
+  var last = hist.length ? hist[hist.length-1] : null;
+  if(last && last.src==='import' && last.date===snap.date){
+    hist.pop();
+    snap.type = last.type || (oldSnap ? 'review' : 'captured');
+    if(last.type==='review'){
+      ['Premium','Death','Disability','Dread','FundValue','LoanAmount','IncomeBenefits','PremEsc','BenEsc'].forEach(function(k){ snap['old'+k] = last['old'+k]; });
+    }
+  } else if(oldSnap){
+    snap.type = 'review';
+    snap.oldPremium = oldSnap.premium;
+    snap.oldDeath = oldSnap.death;
+    snap.oldDisability = oldSnap.disability;
+    snap.oldDread = oldSnap.dread;
+    snap.oldFundValue = oldSnap.fundValue;
+    snap.oldLoanAmount = oldSnap.loanAmount;
+    snap.oldIncomeBenefits = oldSnap.incomeBenefits;
+    snap.oldPremEsc = oldSnap.premEsc;
+    snap.oldBenEsc = oldSnap.benEsc;
+  } else {
+    snap.type = 'captured';
+  }
+  hist.push(snap);
+  finalPol.ReviewHistory = JSON.stringify(hist);
+}
 
 var ASTUTE_TYPE_OPTS = ['Life / Income Protector','Business Assurance','Retirement Annuity','Pension Fund','Provident Fund','Pension Preservation','Provident Preservation','Endowment','Offshore Endowment','Flexible Investment','Offshore Flexible Investment','Unit Trust','Tax Free Savings','Guaranteed Endowment','Living Annuity','Life Annuity','Medical Aid','Other'];
 var ASTUTE_BEN_TYPES = ['Spouse','Life Partner','Child','Parent','Dependant','Trust','Estate','Other'];
@@ -22813,6 +22859,7 @@ function astuteTxt(el, tag){
 function openAstuteImport(cid){
   ASTUTE_CID = cid;
   ASTUTE_ROWS = [];
+  ASTUTE_LOG = {on:true, note:astuteLogDefaultNote()};
   var c = DB.clients.find(function(x){return String(x.ID)===String(cid);});
   document.getElementById('astuteModT').textContent = '📥 Import from Astute — ' + (c ? c.Name : '');
   document.getElementById('astuteImportBtn').style.display = 'none';
@@ -23594,6 +23641,9 @@ function renderAstutePreview(){
         ASTUTE_TYPE_OPTS.map(function(o){return '<option'+(r.type===o?' selected':'')+'>'+o+'</option>';}).join('')+'</select></label>'+
         '<label style="font-size:11px;color:#667">Status<br><select onchange="ASTUTE_ROWS['+i+'].status=this.value" style="border:1.5px solid var(--mist);border-radius:7px;padding:6px 8px;font-family:inherit;font-size:12.5px;margin-top:2px">'+
         ['Active','Lapsed','Paid Up','Cancelled'].map(function(o){return '<option'+(r.status===o?' selected':'')+'>'+o+'</option>';}).join('')+'</select></label>'+
+        (ASTUTE_LOG.on ? '<label style="font-size:11.5px;color:#667;display:flex;align-items:center;gap:5px;align-self:flex-end;padding-bottom:7px;cursor:pointer">'+
+          '<input type="checkbox" '+(r.logReview!==false?'checked':'')+' onchange="ASTUTE_ROWS['+i+'].logReview=this.checked" style="accent-color:var(--sage);cursor:pointer">'+
+          (astuteFindExisting(r)?'📋 Log as review (old → new)':'📋 Log as captured')+'</label>' : '')+
         '</div>';
       if(!r.ownerIsClient && r.ownerName) html += '<div style="font-size:11.5px;color:#92400e;margin-top:6px">⚠ Owner is '+astuteEsc(r.ownerName)+' — not this client. Imports with owner recorded.</div>';
       if(r.insuredName) html += '<div style="font-size:11.5px;color:#92400e;margin-top:6px">⚠ Life assured / annuitant is '+astuteEsc(r.insuredName)+' — not this client. Imports into the Life Assured field.</div>';
@@ -23703,6 +23753,19 @@ function renderAstutePreview(){
     }
     html += '</div></div></div>';
   });
+  // Review history (7 Dec 2026): one note for every policy logged in this import.
+  html += '<div style="background:#eef6f1;border:1px solid #cfe3d6;border-radius:8px;padding:10px 14px;margin-top:4px">'+
+    '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--navy);cursor:pointer">'+
+    '<input type="checkbox" '+(ASTUTE_LOG.on?'checked':'')+' onchange="ASTUTE_LOG.on=this.checked;renderAstutePreview()" style="width:16px;height:16px;accent-color:var(--sage);cursor:pointer">'+
+    '📋 Log this import in each policy\'s review history</label>';
+  if(ASTUTE_LOG.on){
+    html += '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">'+
+      '<span style="font-size:11.5px;color:#667">Review note</span>'+
+      '<input type="text" value="'+astuteEsc(ASTUTE_LOG.note)+'" oninput="ASTUTE_LOG.note=this.value" placeholder="'+astuteEsc(astuteLogDefaultNote())+'" style="flex:1;min-width:220px;border:1.5px solid var(--mist);border-radius:7px;padding:6px 8px;font-family:inherit;font-size:12.5px">'+
+      '</div>'+
+      '<div style="font-size:11px;color:#667;margin-top:6px;line-height:1.5">A policy this updates gets a review entry with its figures before and after the import. A new policy gets a "Captured" entry. No need to press Log Review afterwards: that would add a second entry with no before figures. Untick a policy above to leave it out.</div>';
+  }
+  html += '</div>';
   document.getElementById('astutePreviewWrap').innerHTML = html;
   var selCount = ASTUTE_ROWS.filter(function(r){return r.include;}).length;
   var btn = document.getElementById('astuteImportBtn');
@@ -24386,6 +24449,9 @@ function runAstuteImport(){
     // Business Assurance estate dutiable, new policies only (11 Oct 2026): Contingent Liability = Yes,
     // Buy & Sell (or type not stated) = No, Keyman = left unset until the family company test is done.
     if(!isUpdate && finalPol.Type==='Business Assurance' && !clean(finalPol.EstateDutiable)) finalPol.EstateDutiable = baEstateDefault(finalPol.BizType);
+    // Review history (7 Dec 2026): written last, so it records exactly what the card will
+    // hold. existingPol is the card before the refresh (DB is only replaced below).
+    if(ASTUTE_LOG.on && r.logReview!==false) astuteAddReviewEntry(finalPol, isUpdate ? existingPol : null, ASTUTE_LOG.note);
     finalPol._pendingSave = true;
     if(isUpdate){ var ei = DB.policies.indexOf(existingPol); if(ei>=0) DB.policies[ei]=finalPol; else DB.policies.push(finalPol); }
     else DB.policies.push(finalPol);
