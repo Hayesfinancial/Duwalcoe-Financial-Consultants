@@ -415,6 +415,7 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;background:var(--cream);c
           <option value="Child">Child</option>
           <option value="Parent">Parent</option>
           <option value="Sibling">Sibling</option>
+          <option value="Step-sibling">Step-sibling</option>
           <option value="Life Partner">Life Partner</option>
           <option value="Other">Other</option>
         </select>
@@ -3028,6 +3029,9 @@ function partnerLinkFor(cid, clientOnly){
 // Statuses a couple share. Engaged and married regimes belong to both of them;
 // Single / Divorced / Widowed are each person's own and are never copied across.
 function maritalIsShared(m){ return m==='Engaged' || m==='Life partner' || /^Married/.test(m||''); }
+// 7 Dec 2026: one list for the family form and the new-client family rows. Step-sibling added; Dependant added
+// because Astute and the fact find workbook create Dependant rows, and the form used to re-save them as Child.
+var FAM_REL_OPTS = ['Child','Parent','Sibling','Step-sibling','Dependant','Other'];
 var FAM_EDIT_ID = null; // set when editing one specific link row (e.g. a child) — null means add/spouse mode
 
 function famFor(cid){
@@ -3166,8 +3170,10 @@ function openFamModal(cid, type, linkId){
   // Relationship is editable here: set it on add, or reclassify on edit.
   // Default to the existing row's stored type, else the type the modal opened in.
   var curType = (existing && clean(existing.Type)) ? existing.Type : FAM_TYPE;
+  var _relOpts = FAM_REL_OPTS.slice();
+  if(clean(curType) && _relOpts.indexOf(curType)<0) _relOpts.push(curType);   // 7 Dec 2026: an old type is kept, not re-saved as Child
   document.getElementById('famModB').innerHTML =
-    fs('fam_rel', 'Relationship', ['Child','Parent','Sibling','Other'], curType)+
+    fs('fam_rel', 'Relationship', _relOpts, curType)+
     '<div class="g2">'+
     fld('fam_name', 'Full Name *', preN)+
     fld('fam_id', 'ID Number', preId, 'text', 'data-autdob="1" data-dobfield="fam_dob"')+
@@ -3177,7 +3183,11 @@ function openFamModal(cid, type, linkId){
     (type==='Spouse' ? fld('fam_email','Email',preEmail) : '')+
     (window._famDepReady===true ? '<div id="fam_dep_wrap">'+fs('fam_dep','Financially dependent on the client?',['','Yes','No'], existing ? (existing.Dependent||'') : '')+'</div>' : '');
   var _rel = document.getElementById('fam_rel');
-  if(_rel) _rel.addEventListener('change', famDepToggle);
+  if(_rel){
+    _rel.addEventListener('change', famDepToggle);
+    // 7 Dec 2026: the heading follows the relationship box ("Add Sibling for ...")
+    _rel.addEventListener('change', function(){ document.getElementById('famModT').textContent = titleVerb + ' ' + _rel.value + ' for ' + (c?c.Name:''); });
+  }
   famDepToggle();
   document.getElementById('famMod').classList.add('open');
 }
@@ -3509,7 +3519,7 @@ function openLinkFamilyModal(fid){
   if(!c) return;
   LINK_EXIST_REVERSE = String(fid);
   LINK_EXIST_CLIENT = null;
-  var relMap = {'Spouse':'Spouse','Child':'Child','Life Partner':'Life Partner','Parent':'Parent','Sibling':'Sibling'};
+  var relMap = {'Spouse':'Spouse','Child':'Child','Life Partner':'Life Partner','Parent':'Parent','Sibling':'Sibling','Step-sibling':'Step-sibling'};
   FAM_TYPE = relMap[String(c.FamilyType||'')] || 'Other';
   document.getElementById('linkExistT').textContent = 'Link ' + (c.Name||'') + ' to…';
   var lbl = document.getElementById('linkExistRelLbl');
@@ -3872,7 +3882,7 @@ function renderOverview(c,pols,roas,ctasks){
   }
   // Fixed display order: spouse/partner first, then children, then other
   // relations. Stable sort, so within each group the capture order is kept.
-  var _famRank = {'Spouse':0,'Life Partner':1,'Child':2,'Parent':3,'Sibling':4,'Other':5};
+  var _famRank = {'Spouse':0,'Life Partner':1,'Child':2,'Parent':3,'Sibling':4,'Step-sibling':5,'Other':6};
   famMembers = famMembers.slice().sort(function(a,b){
     var ra=_famRank[a.Type]!==undefined?_famRank[a.Type]:9;
     var rb=_famRank[b.Type]!==undefined?_famRank[b.Type]:9;
@@ -3884,7 +3894,7 @@ function renderOverview(c,pols,roas,ctasks){
     '<div class="ch"><h2>👨‍👩‍👧 Family</h2>'+
     '<div style="display:flex;gap:8px">'+
     '<button class="btn b-gd xs" data-act="add-spouse" data-id="'+c.ID+'">'+(hasSpouse?'✎ Edit '+_partnerWord:'+ Spouse')+'</button>'+
-    '<button class="btn b-sk xs" data-act="add-child" data-id="'+c.ID+'">+ Child</button>'+
+    '<button class="btn b-sk xs" data-act="add-child" data-id="'+c.ID+'" title="Child, parent, sibling, step-sibling, dependant or other">+ Family member</button>'+
     '<button class="btn b-gh xs" data-act="link-existing" data-id="'+c.ID+'">🔗 Link Existing</button>'+
     '</div></div>'+
     (famMembers.length===0?'<div class="empty cb" style="padding:16px">No family members added yet</div>':
@@ -12029,7 +12039,7 @@ function refreshChildRows(){
       '<div class="fld"><label>'+(i+1)+'. Full name</label><input type="text" id="chname_'+ch.id+'" placeholder="Full name" value="'+escHtml(ch.name||'')+'" style="'+inp+'"></div>'+
       '<div class="fld"><label>ID Number</label><input type="text" id="chid_'+ch.id+'" placeholder="Optional" value="'+escHtml(ch.idn||'')+'" data-autdob="1" data-dobfield="chdob_'+ch.id+'" style="'+inp+'"></div>'+
       fdp('chdob_'+ch.id, 'Date of Birth', ch.dob||'')+
-      fs('chrel_'+ch.id, 'Relationship', ['Child','Parent','Sibling','Other'], ch.rel||'Child')+
+      fs('chrel_'+ch.id, 'Relationship', FAM_REL_OPTS, ch.rel||'Child')+
       (depOn ? fs('chdep_'+ch.id, 'Dependent?', ['','Yes','No'], ch.dep||'') : '')+
       '<button class="btn b-rd xs" data-act="remove-child" data-id="'+ch.id+'" style="margin-bottom:2px">✕</button>'+
       '</div>';
@@ -13650,7 +13660,7 @@ function fnaCapFamily(c){
   if(clean(c.SpouseName) && !fam.find(function(m){ return isPartnerType(m.Type); })){
     fam.unshift({ ID:'virtual_sp_'+c.ID, PrincipalID:c.ID, Name:c.SpouseName, IDNumber:c.SpouseIDNumber||'', DOB:c.SpouseDOB||'', Type:'Spouse', IsClient:'No', ClientID:'', _virtual:true });
   }
-  var rank = {'Spouse':0,'Life Partner':1,'Child':2,'Parent':3,'Sibling':4,'Other':5};
+  var rank = {'Spouse':0,'Life Partner':1,'Child':2,'Parent':3,'Sibling':4,'Step-sibling':5,'Other':6};
   return fam.sort(function(a,b){ return (rank[a.Type]!==undefined?rank[a.Type]:9)-(rank[b.Type]!==undefined?rank[b.Type]:9); });
 }
 function fnaCapEl(){
@@ -13783,7 +13793,7 @@ function fnaCapRender(){
       '<div class="fc-ask">Ask: Spouse still working, same income? Any new children or dependants (including parents supported)? Anyone no longer dependent? Ages drive the education and income-need periods.</div>'+
       '<div class="fc-sec"><h4>👨‍👩‍👧 Family & dependants'+(fam.length?' ('+fam.length+')':'')+'</h4><div style="display:flex;gap:6px">'+
       '<button class="btn b-gd xs" onclick="openFamModal(\''+cid+'\',\'Spouse\')">'+(hasSpouse?'✎ Edit spouse':'+ Spouse')+'</button>'+
-      '<button class="btn b-sk xs" onclick="openFamModal(\''+cid+'\',\'Child\')">+ Child</button>'+
+      '<button class="btn b-sk xs" onclick="openFamModal(\''+cid+'\',\'Child\')" title="Child, parent, sibling, step-sibling, dependant or other">+ Family member</button>'+
       '<button class="btn b-gh xs" onclick="openLinkExistModal(\''+cid+'\',\'Spouse\')">🔗 Link existing</button>'+
       '</div></div>';
     if(!fam.length) body += '<div class="fc-empty">No family members captured. If the client is single with no dependants, confirm that below.</div>';
@@ -19854,7 +19864,7 @@ var FF_SPEC = {
     lead: ['Client', 'Lead'],
     marital: ['Single', 'Engaged', 'Married - ANC with accrual', 'Married - ANC without accrual', 'Married in COP', 'Life partner', 'Divorced', 'Widowed'],
     edu: ['School - no matric', 'Matric', 'Diploma / Certificate', 'Degree', 'Post Graduate', 'Other'],
-    famRel: ['Child', 'Parent', 'Sibling', 'Dependant', 'Other'],
+    famRel: ['Child', 'Parent', 'Sibling', 'Step-sibling', 'Dependant', 'Other'],   // 7 Dec 2026: Step-sibling
     incType: ['Salary', 'Dividends', 'Rental Income', 'Business Income', 'State Pension (SASSA)', 'Annuity Income', 'Investment Income', 'Other'],
     expCat: ['Living expenses', 'Bond repayment', 'Vehicle finance', 'School / university fees', 'Medical / medical aid', 'Insurance premiums', 'Entertainment', 'Maintenance / alimony', 'Other'],
     liabType: ['Personal Loan', 'Credit Card', 'Vehicle Finance', 'Home Bond', 'Overdraft', 'Store Account', 'Tax Debt', 'Student Loan', 'Other'],
