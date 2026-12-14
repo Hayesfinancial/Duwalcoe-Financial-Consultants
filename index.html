@@ -123,6 +123,11 @@ html,body{height:100%;font-family:'DM Sans',sans-serif;background:var(--cream);c
 .xb{background:none;border:none;font-size:22px;color:#aaa;cursor:pointer;line-height:1;padding:2px 6px}
 .xb:hover{color:var(--rose)}
 .phdr{background:linear-gradient(135deg,var(--navy),var(--navy2));border-radius:10px;padding:24px;color:#fff;display:flex;align-items:flex-start;gap:20px;margin-bottom:16px}
+/* 14 Dec 2026: client name bar stays pinned at the top of the client page while scrolling */
+.pbar{position:sticky;top:-24px;z-index:50;margin:-24px -24px -4px;padding:10px 24px;background:var(--navy);border-bottom:2px solid var(--gold);color:#fff;display:flex;align-items:center;gap:12px;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.15)}
+.pbar .btn.b-gh{color:#fff;border-color:#334466}.pbar .btn.b-gh:hover{background:rgba(255,255,255,.08);border-color:var(--gold)}
+.pbar h1{font-family:'DM Serif Display',serif;font-size:20px;color:#fff;font-weight:400}
+.pbar .pbar-sub{font-size:12px;color:#aabbd4;display:flex;gap:12px;flex-wrap:wrap}
 .av{width:56px;height:56px;border-radius:50%;background:var(--gold);display:flex;align-items:center;justify-content:center;font-family:'DM Serif Display',serif;font-size:22px;color:#fff;flex-shrink:0}
 .tabs{display:flex;border-bottom:2px solid var(--smoke);margin-bottom:20px}
 .tab{padding:10px 18px;font-size:13px;font-weight:600;color:#889;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;user-select:none}
@@ -2890,9 +2895,17 @@ function renderProfile(){
     return renderClients();
   }
   var pols=polsFor(c.ID), roas=roasFor(c.ID), ctasks=tasksFor(c.Name);
-  return '<div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">'+
+  // 14 Dec 2026: pinned name bar (.pbar) so whose record this is stays in view while scrolling.
+  var _pbAge=calcAge(c.DOB);
+  return '<div class="pbar" id="profileBar">'+
     '<button class="btn b-gh sm" onclick="CTAB===\'overview\'?goPage(\'clients\'):( CTAB=\'overview\',render())">← Back</button>'+
-    '<h1 style="font-family:\'DM Serif Display\',serif;font-size:20px;color:var(--navy)">'+c.Name+'</h1>'+
+    '<h1>'+(clean(c.Title)?c.Title+' ':'')+c.Name+'</h1>'+
+    '<div class="pbar-sub">'+
+    (_pbAge!==null?'<span>Age '+_pbAge+'</span>':'')+
+    (c.ClientType==='Company'
+      ? (clean(c.RegNo)?'<span>🏢 Reg '+c.RegNo+'</span>':'')
+      : (clean(c.IDNumber)?'<span>🪪 '+c.IDNumber+'</span>':''))+
+    '</div>'+
     '</div>'+
     (window.CONCURRENT_EDIT_WARNING?'<div style="background:#fef3c7;border:1.5px solid #f59e0b;border-radius:8px;padding:10px 16px;margin-bottom:10px;font-size:13px;font-weight:600;color:#92400e">'+window.CONCURRENT_EDIT_WARNING+'</div>':'')+
     // Review reminder: current policies on this client that are not on your record.
@@ -12067,7 +12080,7 @@ function openClientModal(id, isLead){
   var c=id?DB.clients.find(function(x){return x.ID===id;})||{}:{};
   if(!id && isLead) c.IsLead='Yes';
   var isNew=!id;
-  document.getElementById('cModT').textContent=id?(c.IsLead==='Yes'?'Edit Lead':'Edit Client'):(isLead?'New Lead':'New Client Intake');
+  document.getElementById('cModT').textContent=id?(c.IsLead==='Yes'?'Edit Lead':'Edit Client')+modalWhoSuffix(id):(isLead?'New Lead':'New Client Intake');
   document.getElementById('cMod').querySelector('.modal').style.maxWidth='780px';
 
   document.getElementById('cModB').innerHTML=
@@ -15616,6 +15629,13 @@ function saveClient(openFNA){
   });
 }
 
+// 14 Dec 2026: pop-up titles name whose record is open (" · Client Name").
+function modalWhoSuffix(cid){
+  var c=DB.clients.find(function(x){return String(x.ID)===String(cid);});
+  var n=c?String(c.Name||'').trim():'';
+  return n?' · '+n:'';
+}
+
 function openPolicyModal(cid,idx){
   EPC=cid; EPI=(idx!==undefined?idx:null);
   var pols=polsFor(cid);
@@ -15623,7 +15643,7 @@ function openPolicyModal(cid,idx){
   // Deep-copy the raw policy NOW before user touches anything
   // JSON round-trip ensures no reference sharing with DB.policies array
   window.POL_ORIGINAL_SNAP = (idx!==undefined&&pols[idx]) ? snapshotPolicy(JSON.parse(JSON.stringify(pols[idx]))) : null;
-  document.getElementById('pModT').textContent=(idx!==undefined?'Edit Policy':'Add Policy');
+  document.getElementById('pModT').textContent=(idx!==undefined?'Edit Policy':'Add Policy')+modalWhoSuffix(cid);
   window.POL_FORM_SELF_ID = (idx!==undefined&&pols[idx]) ? String(pols[idx].ID||'') : '';
   window.POL_FORM_SHOW_REPL = false;
   // Show delete button only when editing an existing policy
@@ -17770,7 +17790,7 @@ function openDoctorModal(cid, idx){
   try{docs=c.Doctors?JSON.parse(c.Doctors):[];}catch(e){}
   var d = (DOCTOR_IDX !== null && docs[DOCTOR_IDX]) ? docs[DOCTOR_IDX] : {};
   var specOpts = ['GP','Specialist','Cardiologist','Oncologist','Neurologist','Orthopaedic','Dentist','Ophthalmologist','Psychiatrist','Physiotherapist','Other'];
-  document.getElementById('doctorModT').textContent = DOCTOR_IDX !== null ? 'Edit Medical Contact' : 'Add Medical Contact';
+  document.getElementById('doctorModT').textContent = (DOCTOR_IDX !== null ? 'Edit Medical Contact' : 'Add Medical Contact')+modalWhoSuffix(cid);
   document.getElementById('doctorModB').innerHTML =
     '<div class="g2">'+
     fld('fdocname','Doctor Name',d.name||'')+
@@ -18031,7 +18051,7 @@ function openFinPosModal(cid, kind, fpid){
   }
 
   var fpSingular = {property:'Property', vehicle:'Vehicle', other:'Other Asset', business:'Business Interest', liability:'Liability', need:'Need', income:'Income Source', expense:'Expense Category'}[FP_KIND] || 'Item';
-  document.getElementById('fpModT').textContent = (FP_EDIT_ID?'Edit ':'Add ')+(FP_KIND==='need'?'🎯':kindMeta.icon)+' '+fpSingular;
+  document.getElementById('fpModT').textContent = (FP_EDIT_ID?'Edit ':'Add ')+(FP_KIND==='need'?'🎯':kindMeta.icon)+' '+fpSingular+modalWhoSuffix(FP_CLIENT_ID);
   document.getElementById('fpModB').innerHTML = fpOwnerNoteHtml(cid, FP_KIND, row, openedFrom) + html;
   document.getElementById('delFpBtn').style.display = FP_EDIT_ID ? '' : 'none';
   // Cash: no "sold at death / disability" boxes (15 Oct 2026)
@@ -18445,7 +18465,7 @@ function openBankModal(cid, idx){
   var b = (BANK_IDX !== null && banks[BANK_IDX]) ? banks[BANK_IDX] : {};
   var bankOpts = ['ABSA','Capitec','FNB','Nedbank','Standard Bank','Investec','African Bank','Discovery Bank','Bidvest','TymeBank','Other'];
   var typeOpts = ['Cheque','Savings','Business','Credit Card'];
-  document.getElementById('bankModT').textContent = BANK_IDX !== null ? 'Edit Bank Account' : 'Add Bank Account';
+  document.getElementById('bankModT').textContent = (BANK_IDX !== null ? 'Edit Bank Account' : 'Add Bank Account')+modalWhoSuffix(cid);
   document.getElementById('bankModB').innerHTML =
     fld('fbanklabel','Label (e.g. Main, Business, Wife\'s account)',b.label||'')+
     '<div class="g2">'+
@@ -24537,7 +24557,7 @@ function replacePolicy(cid,idx){
   window.POL_FORM_SHOW_REPL = true;   // opened from the red Replace button
   window.REPLACING_POL_ID=old.ID;
   window.REPLACING_POL_NO=old.PolicyNo||old.Insurer;
-  document.getElementById('pModT').textContent='Replacement Policy — was '+old.Insurer+' '+( old.PolicyNo||'');
+  document.getElementById('pModT').textContent='Replacement Policy — was '+old.Insurer+' '+( old.PolicyNo||'')+modalWhoSuffix(cid);
   // Pre-fill with all old values so adviser just changes what's different
   var prefill=Object.assign({},old,{
     ID:'',PolicyNo:'',Status:'Active',StartDate:now,
