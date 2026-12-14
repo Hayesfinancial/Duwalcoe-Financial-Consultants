@@ -10544,7 +10544,9 @@ function potIsMe(){ return cu() === 'Clinton'; }
 function potFull(t){ var n = regNum(t && t.PotentialComm); return (n === null || n === 0) ? null : n; }
 function potNetOf(n){ return Math.round(n * REG_NET_PCT) / 100; }
 function potNet(t){ var f = potFull(t); return f === null ? null : potNetOf(f); }
-function potRows(){ return DB.tasks.filter(function(t){ return !isdone(t) && potFull(t) !== null; }); }
+// 14 Dec 2026 (Clinton): Potential is his own pipeline, so only tasks assigned to him count.
+function potIsMine(t){ return ((t && t.Assignee) || 'Clinton') === 'Clinton'; }
+function potRows(){ return DB.tasks.filter(function(t){ return !isdone(t) && potFull(t) !== null && potIsMine(t); }); }
 function potTotals(rows){
   var full = 0, net = 0;
   rows.forEach(function(t){ full += potFull(t); net += potNet(t); });
@@ -10566,7 +10568,7 @@ function potBadge(){
 }
 // The tag on a task row (Clinton only): the full figure as typed, after 15% in the tooltip.
 function potTag(t){
-  if(!potIsMe()) return '';
+  if(!potIsMe() || !potIsMine(t)) return '';   // 14 Dec 2026: another person's task never counts
   var f = potFull(t); if(f === null) return '';
   if(potIsSub(t)) return '<span title="Submitted '+regDate(potSubDate(t))+'. Potential commission: '+regMoney(f)+' full excl VAT, '+regMoney(potNetOf(f))+' after 15%" '+
     'style="background:#e8f0fb;color:#2563ab;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700">📤 '+regMoney(f)+'</span>';
@@ -10679,7 +10681,7 @@ function renderPotentialPage(){
   if(!rows.length) return html+'<div class="empty" style="padding:18px">No open tasks with a potential commission. Tick 💰 Potential commission on a task to add one.</div></div>';
   var th = 'font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:#889;padding:7px 8px;border-top:1px solid var(--smoke);border-bottom:1px solid var(--smoke);white-space:nowrap;';
   html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr>'+
-    ['Due','Client','Task','With','Submitted','Full comm','After 15%'].map(function(h, i){ return '<th style="'+th+'text-align:'+(i >= 5 ? 'right' : 'left')+'">'+h+'</th>'; }).join('')+
+    ['Due','Client','Task','Submitted','Full comm','After 15%'].map(function(h, i){ return '<th style="'+th+'text-align:'+(i >= 4 ? 'right' : 'left')+'">'+h+'</th>'; }).join('')+
     '</tr></thead><tbody>';
   function td(x){ return 'style="padding:7px 8px;border-bottom:1px solid var(--smoke);vertical-align:top;'+(x || '')+'"'; }
   function rowHtml(t){
@@ -10691,21 +10693,20 @@ function renderPotentialPage(){
       '<td '+td('white-space:nowrap'+(late ? ';color:#b42318;font-weight:700' : ''))+'>'+(due ? regDate(due)+(late ? ' · overdue' : '') : '')+'</td>'+
       '<td '+td()+'><b>'+escHtml(t.ClientName || '')+'</b></td>'+
       '<td '+td()+'>'+escHtml(t.Title || '')+'</td>'+
-      '<td '+td('white-space:nowrap')+'>'+escHtml(userLabel(t.Assignee || 'Clinton'))+'</td>'+
       '<td '+td('white-space:nowrap;color:#2563ab')+'>'+(sd && f !== null ? regDate(sd) : '')+'</td>'+
       '<td '+td('text-align:right;white-space:nowrap'+neg)+'>'+regMoney(f)+'</td>'+
       '<td '+td('text-align:right;white-space:nowrap;font-weight:700'+neg)+'>'+regMoney(nt)+'</td></tr>';
   }
   function section(title, clr, list, tot){
     if(!list.length) return '';
-    var out = '<tr><td colspan="7" style="padding:10px 8px 6px;font-weight:700;font-size:13px;color:'+clr+';border-bottom:1px solid var(--smoke)">'+title+' <span style="font-weight:400;color:#889;font-size:12px">· '+list.length+' deal'+(list.length === 1 ? '' : 's')+'</span></td></tr>';
+    var out = '<tr><td colspan="6" style="padding:10px 8px 6px;font-weight:700;font-size:13px;color:'+clr+';border-bottom:1px solid var(--smoke)">'+title+' <span style="font-weight:400;color:#889;font-size:12px">· '+list.length+' deal'+(list.length === 1 ? '' : 's')+'</span></td></tr>';
     list.forEach(function(t){ out += rowHtml(t); });
-    return out+'<tr style="font-weight:700;background:#fafaf8"><td colspan="5" style="padding:7px 8px;border-bottom:1px solid var(--smoke)">'+title+' subtotal</td>'+
+    return out+'<tr style="font-weight:700;background:#fafaf8"><td colspan="4" style="padding:7px 8px;border-bottom:1px solid var(--smoke)">'+title+' subtotal</td>'+
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--smoke)">'+regMoney(tot.full)+'</td>'+
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--smoke);color:'+clr+'">'+regMoney(tot.net)+'</td></tr>';
   }
   html += section('Still potential', 'var(--navy)', potOnly, P)+section('📤 Submitted', '#2563ab', subRows, S);
-  html += '<tr style="font-weight:700"><td colspan="5" style="padding:8px">Total lined up</td>'+
+  html += '<tr style="font-weight:700"><td colspan="4" style="padding:8px">Total lined up</td>'+
     '<td style="padding:8px;text-align:right;white-space:nowrap">'+regMoney(T.full)+'</td>'+
     '<td style="padding:8px;text-align:right;white-space:nowrap;color:#b42318">'+regMoney(T.net)+'</td></tr>';
   return html+'</tbody></table></div></div>';
@@ -24708,7 +24709,7 @@ function openTaskLogModal(taskId){
       '<div style="font-size:11px;color:#889;margin-top:3px">Fixes a task that isn\'t showing on the client card. Saved on “Save &amp; Close”.</div>'+
     '</div>'+
     '</div>'+
-    potFieldHtml(t.PotentialComm, t.PotentialSubmitted)+   // 💰 Potential commission (22 Nov 2026), 📤 Submitted (1 Dec 2026), Clinton only
+    (potIsMine(t) ? potFieldHtml(t.PotentialComm, t.PotentialSubmitted) : '')+   // 💰 Potential commission (22 Nov 2026), 📤 Submitted (1 Dec 2026), Clinton only; his own tasks only (14 Dec 2026)
     '<div class="fld"><label>Add Action / Note</label>'+
     '<textarea id="tlogentry" placeholder="What happened? What was actioned?" style="min-height:120px"></textarea></div>';
   var isDone = isdone(t);
@@ -24757,6 +24758,7 @@ function saveTask(){
   // 💰 Potential commission (22 Nov 2026): only when the box is on the form (Clinton).
   var _pot = document.getElementById('tpotOn') ? potRead() : null;
   if(_pot && _pot.error){ toast(_pot.error,'err'); return; }
+  if(_pot && _pot.val !== null && (g('tas') || 'Clinton') !== 'Clinton'){ toast('💰 Potential commission is for your own tasks only. Untick it, or assign the task to yourself.','err'); return; }   // 14 Dec 2026
   if(_pot && _pot.val !== null && window._potReady !== true){ alert(POT_SQL_MSG); _pot = null; }
   if(_pot && _pot.val !== null) initNote = (initNote ? initNote+'\n' : '')+(potLogText(_pot.val)+(_pot.sub && potSubOn() ? potSubLogText(_pot.sub) : '')).trim();
   var log = initNote ? JSON.stringify([{date:now, text:initNote, user:cu()}]) : '[]';
